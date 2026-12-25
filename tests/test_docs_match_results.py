@@ -101,6 +101,25 @@ def test_gold_readme_quotes_the_summary(gold):
     assert f"take {c().costs / c().gross_pnl * 100:.0f}% of the gross profit" in readme
     assert f"it made {c().total_return_pct:.1f}%" in readme
 
+    # the descriptive facts around the table
+    ctx = mr.context(gold[1]["corrected"])
+    long_date = lambda d: f"{d.day} {d:%B %Y}"
+    assert ctx["regime_corrected"] == {"long": ctx["sessions"], "short": 0, "neutral": 0}
+    assert ctx["last_bar_entries_gross"] == 0 and ctx["published_longs_between"] == 0
+    published_days = sum(ctx["regime_published"].values())
+    for sentence in (
+        f"{ctx['sessions']} sessions from {long_date(ctx['first_session'])} to {long_date(ctx['last_session'])}",
+        f"on {ctx['regime_published']['short']} of the {published_days} test days",
+        f"from {long_date(ctx['published_first_short'])} to {long_date(ctx['published_last_short'])}",
+        f"{ctx['published_shorts']} short trades and not one long",
+        f"gold rose {ctx['gold_change_over_shorts_pct']:.0f}%",
+        f"one of the {ctx['sessions']} test days",
+        f"gold itself rose {ctx['gold_change_pct']:.0f}%",
+        f"{ctx['last_bar_entries']} of the {c().trades} trades are entries on that bar",
+        f"{ctx['end_of_day_exits']} of the {c().trades} trades end at the end-of-day flatten",
+    ):
+        assert sentence in " ".join(readme.split()), sentence
+
     # the same headline figures where the other documents repeat them
     headline = f"**{c().sharpe:.2f}** (t = {c().t_stat:.1f})"
     split = f"{signed(c('first 70%').sharpe)} on the first 70% of the sample, {c('last 30%').sharpe:.2f} on the last 30%"
@@ -138,6 +157,11 @@ def test_index_readme_quotes_the_backtest(index):
     for row in rows:
         assert row in readme, row
     assert f"every one of the {int(index['flips'].sum())} flips" in readme
+
+    beta, alpha, t_alpha = it.vs_buy_and_hold()
+    regression = f"a beta of {beta:.2f} and an alpha of {plus(alpha, 1)}% a year with a t-statistic of {t_alpha:.1f}"
+    for doc in ("index-trend/README.md", "index-trend/index-futures/STRATEGY.md"):
+        assert regression in " ".join(plain(doc).split()), doc
 
     root = plain("README.md")
     assert f"{sh(r):.2f}, {signed(m(r)['dd'], 1)}%; buy-and-hold is {sh(bh):.2f}, {signed(m(bh)['dd'], 1)}%" in root

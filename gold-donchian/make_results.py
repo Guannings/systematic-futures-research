@@ -25,6 +25,7 @@ from pathlib import Path
 import pandas as pd
 
 import gdvt_backtest as gb
+from gdvt_strategy import StrategyConfig, ema
 
 HERE = Path(__file__).resolve().parent
 H1, DAILY = str(HERE / "gold_1h.csv"), str(HERE / "gold_daily.csv")
@@ -96,6 +97,61 @@ def build_summary() -> tuple[pd.DataFrame, dict]:
     return pd.DataFrame(rows), full
 
 
+def regime_days(run_name: str) -> dict:
+    """How many test days the daily trend filter read long, short or neutral.
+
+    Same rule as GDVTStrategy: the filter sees the warm-up closes plus the
+    closes of the sessions already traded."""
+    opts = RUNS[run_name]
+    bars = gb.filter_day_session(gb.load_bars(
+        H1, utc_offset_hours=opts.get("utc_offset_hours", gb.EXCHANGE_UTC_OFFSET_HOURS)))
+    sessions = gb.build_daily_bars(bars)
+    first = bars["datetime"].iloc[0].date() if opts.get("point_in_time", True) else pd.Timestamp.max.date()
+    closes = [b.close for b in gb.daily_bars_before(gb.load_daily(DAILY), first)]
+    cfg = StrategyConfig()
+    counts = {"long": 0, "short": 0, "neutral": 0}
+    for close in sessions["close"]:
+        fast, slow = ema(closes, cfg.trend_fast), ema(closes, cfg.trend_slow)
+        band = cfg.trend_deadband_pct * slow
+        counts["long" if fast - slow > band else "short" if slow - fast > band else "neutral"] += 1
+        closes.append(close)
+    return counts
+
+
+def context(corrected: dict) -> dict:
+    """The descriptive facts the README quotes alongside the summary table."""
+    bars = gb.filter_day_session(gb.load_bars(H1))
+    trades = corrected["trades"]
+    last_bar_hour = bars["datetime"].dt.hour.max()
+    entered_on_last_bar = trades[pd.to_datetime(trades["entry_time"]).dt.hour == last_bar_hour]
+
+    # the trade log that was first published (kept in the repo as the record)
+    log = pd.read_csv(HERE / "gdvt_backtest_trades_v6.csv", parse_dates=["entry_time"])
+    shorts = log[log["side"] < 0]
+    first_short, last_short = shorts["entry_time"].min(), shorts["entry_time"].max()
+    longs_between = log[(log["side"] > 0) & log["entry_time"].between(first_short, last_short)]
+    close = gb.load_daily(DAILY).set_index("datetime")["close"]
+    span = close[first_short.normalize():last_short.normalize()]
+
+    return {
+        "sessions": int(bars["datetime"].dt.date.nunique()),
+        "first_session": bars["datetime"].iloc[0].date(),
+        "last_session": bars["datetime"].iloc[-1].date(),
+        "gold_change_pct": (bars["close"].iloc[-1] / bars["close"].iloc[0] - 1) * 100,
+        "regime_corrected": regime_days("corrected"),
+        "regime_published": regime_days("as first published"),
+        "end_of_day_exits": int((trades["reason"] == "eod_flat").sum()),
+        "stop_exits": int((trades["reason"] == "stop_hit").sum()),
+        "last_bar_entries": len(entered_on_last_bar),
+        "last_bar_entries_gross": float(entered_on_last_bar["gross_pnl"].abs().sum()),
+        "published_shorts": len(shorts),
+        "published_first_short": first_short.date(),
+        "published_last_short": last_short.date(),
+        "published_longs_between": len(longs_between),
+        "gold_change_over_shorts_pct": (span.iloc[-1] / span.iloc[0] - 1) * 100,
+    }
+
+
 def main():
     summary, full = build_summary()
     corrected, published = full["corrected"], full["as first published"]
@@ -104,6 +160,18 @@ def main():
     corrected["trades"].to_csv(HERE / "gdvt_backtest_trades_corrected.csv", index=False)
     summary.to_csv(HERE / "gdvt_backtest_summary.csv", index=False, float_format="%.6f")
     print(summary.drop(columns=["first_bar", "last_bar"]).round(2).to_string(index=False))
+
+    c = context(corrected)
+    rc, rp = c["regime_corrected"], c["regime_published"]
+    print(f"\n{c['sessions']} sessions, {c['first_session']} to {c['last_session']}; "
+          f"gold over the sample {c['gold_change_pct']:+.0f}%")
+    print(f"trend filter, corrected:          long {rc['long']} / short {rc['short']} / neutral {rc['neutral']} test days")
+    print(f"trend filter, as first published: long {rp['long']} / short {rp['short']} / neutral {rp['neutral']} test days")
+    print(f"corrected trades: {c['end_of_day_exits']} end-of-day exits, {c['stop_exits']} stops; "
+          f"{c['last_bar_entries']} entered on the last bar of a session (gross P&L {c['last_bar_entries_gross']:.0f})")
+    print(f"published trade log: {c['published_shorts']} shorts from {c['published_first_short']} to "
+          f"{c['published_last_short']}, {c['published_longs_between']} longs in between; "
+          f"gold {c['gold_change_over_shorts_pct']:+.0f}% over that span\n")
 
     import matplotlib
     matplotlib.use("Agg")

@@ -93,6 +93,18 @@ def metrics(r, lev=1.0):
             "dd": (eq / eq.cummax() - 1).min() * 100}
 
 
+def vs_buy_and_hold():
+    """Regress the strategy's daily return on buy-and-hold's.
+    Returns (beta, alpha in % a year, t-statistic of alpha), plain OLS."""
+    df, r, _ = build()
+    bh = df.set_index("date")["ret"].fillna(0).values
+    x = np.column_stack([np.ones(len(bh)), bh])
+    coef, *_ = np.linalg.lstsq(x, r.values, rcond=None)
+    resid = r.values - x @ coef
+    cov = resid @ resid / (len(bh) - 2) * np.linalg.inv(x.T @ x)
+    return coef[1], coef[0] * 252 * 100, coef[0] / math.sqrt(cov[0, 0])
+
+
 def headline():
     df, r, flips = build()
     n = len(r); k = int(n * IS_FRAC)
@@ -139,6 +151,11 @@ def diagnostics():
           f"best {legs['ret'].max()*100:+.1f}%   worst {legs['ret'].min()*100:+.1f}%")
     print(f"  worst single in-position day (1x): {r.min()*100:+.2f}%  "
           f"(= {r.min()*3*100:+.1f}% at 3x — the overnight gap risk)")
+
+    # --- against buy & hold ---
+    beta, alpha, t_alpha = vs_buy_and_hold()
+    print("\n=== AGAINST BUY & HOLD (daily returns, OLS) ===")
+    print(f"  beta {beta:.2f}   alpha {alpha:+.1f}%/yr   t(alpha) {t_alpha:+.2f}")
 
     # --- per-year ---
     bh = df.set_index("date")["ret"]
