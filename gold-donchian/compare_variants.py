@@ -10,6 +10,18 @@ A variant is "real" only if BOTH IS and OOS show positive Sharpe AND OOS
 Sharpe doesn't collapse vs IS. Pure parameter sweeping of the IS Sharpe
 without checking OOS is overfitting.
 
+Corrected December 2026:
+  - every slice's trend filter is warmed up only with daily bars dated before
+    that slice starts. It used to get the whole daily file, future included,
+    for every slice.
+  - bars are in exchange-local time before the session filter (gdvt_backtest).
+  - "baseline" is EMA 50/200 again; it had silently become identical to
+    variant C when the strategy default changed to 100/400.
+With the trend filter point-in-time, 50/200 and 100/400 produce the same
+trades on this sample, so the comparison no longer separates them. And the
+30% slice was used to pick among the variants, so it is not out-of-sample
+for whichever one is picked.
+
 Variants:
   baseline = GDVT v4 (Donchian-20 / ATR-14 / 2x stop / 4x trail / 15% vol target)
   A = ORB    (Opening-range breakout)
@@ -19,7 +31,7 @@ Variants:
   E = longs only (skip the never-tested short side)
 
 Run:
-    py -3.13 compare_variants.py
+    python compare_variants.py
 """
 
 from __future__ import annotations
@@ -30,7 +42,7 @@ import numpy as np
 
 from gdvt_strategy import GDVTStrategy, StrategyConfig, Bar
 from gdvt_backtest import (
-    load_bars, filter_day_session, build_daily_bars,
+    load_bars, filter_day_session, build_daily_bars, load_daily, daily_bars_before,
     _trade_pnl, _round_trip_costs, compute_metrics,
 )
 from orb_strategy import ORBStrategy
@@ -152,7 +164,7 @@ def _build_strategy(variant: str, daily_bars: list[Bar],
                     daily_df: pd.DataFrame) -> tuple[object, StrategyConfig]:
     """Construct + warmup a strategy for the named variant."""
     if variant == "baseline":
-        cfg = StrategyConfig()
+        cfg = StrategyConfig(trend_fast=50, trend_slow=200)   # v4: the faster filter
         s = GDVTStrategy(config=cfg, starting_equity=START_EQUITY)
         s.warmup_daily(daily_bars)
         return s, cfg
@@ -220,15 +232,8 @@ def main():
     print(f"  {len(df)} 1h bars from {df['datetime'].iloc[0]} to {df['datetime'].iloc[-1]}")
 
     print(f"Loading {DAILY_CSV.name} ...")
-    daily_df = pd.read_csv(DAILY_CSV)
-    daily_df.columns = [c.lower() for c in daily_df.columns]
-    daily_df["datetime"] = pd.to_datetime(daily_df["datetime"])
-    if "volume" not in daily_df.columns:
-        daily_df["volume"] = 0.0
-    daily_bars = [Bar(timestamp=row.datetime, open=row.open, high=row.high,
-                      low=row.low, close=row.close, volume=row.volume)
-                  for row in daily_df.itertuples()]
-    print(f"  {len(daily_bars)} daily bars")
+    daily_all = load_daily(str(DAILY_CSV))
+    print(f"  {len(daily_all)} daily bars")
 
     df_is   = slice_df(df, 0.0, IS_FRAC)
     df_oos  = slice_df(df, IS_FRAC, 1.0)
@@ -237,7 +242,7 @@ def main():
     print(f"Starting equity: {START_EQUITY:,.0f} (apples-to-apples basis)\n")
 
     variants = [
-        ("baseline (v4)", "baseline"),
+        ("baseline (v4, 50/200)", "baseline"),
         ("A. ORB", "A_orb"),
         ("B. weekly trend", "B_weekly"),
         ("C. slow trend (100/400)", "C_slow_trend"),
@@ -250,6 +255,11 @@ def main():
     print("=" * 100)
     for label, key in variants:
         for slice_label, slice_data in (("IS", df_is), ("OOS", df_oos), ("FULL", df)):
+            # Point-in-time: only the daily history that existed before this
+            # slice's first session bar may warm up the trend filter.
+            first_date = filter_day_session(slice_data)["datetime"].iloc[0].date()
+            daily_df = daily_all[daily_all["datetime"].dt.date < first_date]
+            daily_bars = daily_bars_before(daily_all, first_date)
             s, cfg = _build_strategy(key, daily_bars, daily_df)
             try:
                 m = run_variant(s, slice_data, daily_df, cfg)

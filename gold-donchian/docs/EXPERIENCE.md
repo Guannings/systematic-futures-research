@@ -5,6 +5,14 @@ algorithmic trend-following system as a hands-on trading practice. Written
 as a portfolio piece — it focuses on the reasoning, the engineering, and the
 lessons rather than on reproducible specifics.*
 
+> **Correction, December 2026.** A re-check of the backtest found two errors
+> in it: the trend filter had been warmed up with future prices, and the day
+> session was cut at the wrong hours. With both fixed the strategy shows no
+> edge in backtest (Sharpe 0.27, against the 0.84 first reported). The
+> "Research rigor" section below has been rewritten to say what actually
+> happened. The engineering and the live outcome are unaffected. Numbers and
+> detail are in the [README](../README.md#corrections-december-2026).
+
 ---
 
 ## Overview
@@ -16,10 +24,11 @@ run it unattended during market hours. It traded a single exchange-listed
 gold futures contract, day-session only, and was deployed live as a
 hands-on trading practice.
 
-**What the project demonstrates:** quantitative strategy design, disciplined
-in-sample/out-of-sample validation, honest cost and risk modeling, and — the
-largest part by far — the reliability engineering required to run an
-automated trading system against an unreliable, poorly-documented platform.
+**What the project demonstrates:** quantitative strategy design, cost and
+risk modeling, a validation process that failed in an instructive way and
+was then corrected in the open, and — the largest part by far — the
+reliability engineering required to run an automated trading system against
+an unreliable, poorly-documented platform.
 
 ## The design, and why
 
@@ -51,20 +60,28 @@ reasoning is the transferable part. See
 
 The final design wasn't my first idea — it was the survivor of a structured
 comparison. I tested several variants against each other on a multi-year
-sample with a strict chronological train/test split, fitting on the older
-data and judging only on held-out recent data.
+sample with a chronological 70/30 split.
 
-The lesson was the classic one, learned firsthand: the variants that looked
-best *in-sample* were usually the ones that fell apart *out-of-sample*. The
-design I shipped wasn't the flashiest in-sample performer — it was the one
-whose out-of-sample result most closely matched its in-sample result, which
-is the only honest evidence that an edge is structural rather than fit to
-noise. **I now treat the in-sample/out-of-sample gap as more informative
-than either number on its own.**
+What I took from it at the time was the classic lesson: the variants that
+looked best *in-sample* fell apart *out-of-sample*, and I shipped the one
+whose two results matched. That match turned out to be an artefact. The
+trend filter in my backtest had been warmed up on the whole price history,
+future included, so it already "knew" where gold was going. Fed only past
+data, the design I shipped does not match across the two periods at all
+(−0.82, then 1.64) and is not distinguishable from having no edge. I had
+also used the hold-out period to pick the winner, which means it was never
+really held out.
 
-I also modeled execution costs explicitly. The headline finding stuck with
-me: adding even a single tick of slippage removed roughly a tenth of the
-risk-adjusted return. Gross numbers flatter; only the net number pays.
+**The lesson I'd now put first: a backtest has to be tested like any other
+code.** Cutting the data off early and checking that earlier trades do not
+change would have caught this in seconds, and that test is in the repository
+now. I still treat the in-sample/out-of-sample gap as more informative than
+either number on its own — but only once I know nothing has leaked across
+it.
+
+I also modeled execution costs explicitly. In the corrected backtest, fees,
+tax and slippage take nearly two-thirds of the gross profit. Gross numbers
+flatter; only the net number pays.
 
 ## The engineering reality (the 90%)
 
@@ -111,7 +128,10 @@ I'd defend.
   even fits it.
 - **Treat the platform as the primary risk.** Prove I can stay connected and
   track position correctly before investing in signal logic.
-- **Trust the out-of-sample gap over the headline number** — every time.
+- **Test the backtest before believing it.** A truncation test first, the
+  headline number second.
+- **Trust the out-of-sample gap over the headline number** — once nothing can
+  leak across it.
 
 ## What I take from it
 

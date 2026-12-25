@@ -1,18 +1,26 @@
 """
 Backtest harness for GDVT strategy.
 
-Loads historical 15-min gold bars from a CSV, simulates day-session-only
+Loads historical hourly gold bars from a CSV, simulates day-session-only
 trading following exchange rules, and reports Sharpe / return / DD.
 
 CSV format expected (columns):
     datetime, open, high, low, close, volume
 
-`datetime` should be in exchange-local time (or naive, treated as exchange-local).
-We filter to the day session (08:45–13:45) since the strategy is designed
-for day-session-only trading.
+`datetime` in the committed CSV is naive UTC (it is what the data vendor
+returns; refresh_data.py drops the timezone without converting). The day
+session (08:45–13:45) is defined in exchange-local time, so load_bars() shifts
+the bars to exchange-local time before the session filter is applied.
+
+Two errors were corrected in December 2026 (see the README, "Corrections"):
+  1. The session filter used to be applied to the UTC stamps, which kept the
+     wrong five hours of the day.
+  2. The daily trend filter used to be warmed up with the whole daily file,
+     including every day after the first bar under test, so the regime at any
+     point in the backtest depended on prices that had not happened yet.
 
 Usage:
-    python gdvt_backtest.py path/to/gold_1h.csv
+    python gdvt_backtest.py gold_1h.csv --daily-csv gold_daily.csv
 """
 
 from __future__ import annotations
@@ -34,12 +42,24 @@ SLIPPAGE_USD_PER_SIDE = 1.0      # 1 tick ($0.10/oz × 10 oz) per lot per side;
                                  # conservative estimate of bid-ask half-spread
                                  # plus market-order fill drift on the day session
 
+# Exchange-local time = UTC + this many hours. The committed hourly CSV is in
+# UTC; the session hours below are exchange-local.
+EXCHANGE_UTC_OFFSET_HOURS = 8
+SESSION_START = "08:45"
+SESSION_END = "13:45"
+
 
 # ---------------------------------------------------------------------------
 # Data loading
 # ---------------------------------------------------------------------------
 
-def load_bars(csv_path: str) -> pd.DataFrame:
+def load_bars(csv_path: str,
+              utc_offset_hours: float = EXCHANGE_UTC_OFFSET_HOURS) -> pd.DataFrame:
+    """Read the hourly CSV and return bars stamped in exchange-local time.
+
+    Pass utc_offset_hours=0 to keep the raw UTC stamps (that reproduces the
+    session filter as it was first published).
+    """
     df = pd.read_csv(csv_path)
     # tolerate a few common column-name conventions
     df.columns = [c.lower() for c in df.columns]
@@ -48,7 +68,7 @@ def load_bars(csv_path: str) -> pd.DataFrame:
             if cand in df.columns:
                 df = df.rename(columns={cand: "datetime"})
                 break
-    df["datetime"] = pd.to_datetime(df["datetime"])
+    df["datetime"] = pd.to_datetime(df["datetime"]) + pd.Timedelta(hours=utc_offset_hours)
     df = df.sort_values("datetime").reset_index(drop=True)
     needed = {"datetime", "open", "high", "low", "close"}
     if not needed.issubset(df.columns):
@@ -60,11 +80,37 @@ def load_bars(csv_path: str) -> pd.DataFrame:
 
 
 def filter_day_session(df: pd.DataFrame) -> pd.DataFrame:
-    """Keep only bars in the day session (08:45–13:45 exchange-local)."""
+    """Keep only bars in the day session (08:45–13:45 exchange-local).
+
+    `df` must already be in exchange-local time (load_bars() does that)."""
     t = df["datetime"].dt.time
-    start = pd.Timestamp("08:45").time()
-    end = pd.Timestamp("13:45").time()
+    start = pd.Timestamp(SESSION_START).time()
+    end = pd.Timestamp(SESSION_END).time()
     return df[(t >= start) & (t <= end)].reset_index(drop=True)
+
+
+def load_daily(daily_csv: str) -> pd.DataFrame:
+    """The external daily file used to warm up the trend filter."""
+    ext = pd.read_csv(daily_csv)
+    ext.columns = [c.lower() for c in ext.columns]
+    ext["datetime"] = pd.to_datetime(ext["datetime"])
+    if "volume" not in ext.columns:
+        ext["volume"] = 0.0
+    return ext.sort_values("datetime").reset_index(drop=True)
+
+
+def daily_bars_before(ext_daily: pd.DataFrame, first_test_date) -> list:
+    """Daily bars that were complete before the first bar under test.
+
+    A daily bar dated D closes in the vendor's evening, which is before the
+    exchange-local day session of D+1 opens, so on test date L every bar dated
+    before L is known. Anything dated L or later is the future and must not
+    reach the trend filter.
+    """
+    known = ext_daily[ext_daily["datetime"].dt.date < first_test_date]
+    return [Bar(timestamp=row.datetime, open=row.open, high=row.high,
+                low=row.low, close=row.close, volume=row.volume)
+            for row in known.itertuples()]
 
 
 def build_daily_bars(intraday: pd.DataFrame) -> pd.DataFrame:
@@ -87,8 +133,24 @@ def build_daily_bars(intraday: pd.DataFrame) -> pd.DataFrame:
 def run_backtest(csv_path: str, starting_equity: float = 2_000_000.0,
                  config: StrategyConfig | None = None,
                  warmup_daily: int = 250,
-                 daily_csv: str | None = None) -> dict:
-    df = load_bars(csv_path)
+                 daily_csv: str | None = None,
+                 utc_offset_hours: float = EXCHANGE_UTC_OFFSET_HOURS,
+                 point_in_time: bool = True,
+                 bar_slice: tuple[float, float] | None = None) -> dict:
+    """Run the backtest.
+
+    utc_offset_hours=0 and point_in_time=False reproduce the run as first
+    published, with both errors described in the module docstring. They exist
+    so the published numbers can be checked, not to be used.
+
+    bar_slice=(0.0, 0.7) runs on the first 70% of the hourly bars only,
+    (0.7, 1.0) on the last 30%; the trend filter is then warmed up with the
+    daily bars dated before that slice starts.
+    """
+    df = load_bars(csv_path, utc_offset_hours=utc_offset_hours)
+    if bar_slice is not None:
+        a, b = int(len(df) * bar_slice[0]), int(len(df) * bar_slice[1])
+        df = df.iloc[a:b].reset_index(drop=True)
     df_day = filter_day_session(df)
     daily = build_daily_bars(df_day)
 
@@ -97,18 +159,17 @@ def run_backtest(csv_path: str, starting_equity: float = 2_000_000.0,
 
     # Daily warmup: prefer external daily CSV (longer history), else slice from intraday
     if daily_csv is not None and Path(daily_csv).exists():
-        ext_daily = pd.read_csv(daily_csv)
-        ext_daily.columns = [c.lower() for c in ext_daily.columns]
-        ext_daily["datetime"] = pd.to_datetime(ext_daily["datetime"])
-        if "volume" not in ext_daily.columns:
-            ext_daily["volume"] = 0.0
-        strat.warmup_daily([
-            Bar(timestamp=row.datetime, open=row.open, high=row.high,
-                low=row.low, close=row.close, volume=row.volume)
-            for row in ext_daily.itertuples()
-        ])
-        last_seeded_date = ext_daily["datetime"].iloc[-1].date()
-        df_test = df_day  # test on all intraday bars; daily warmup is independent
+        ext_daily = load_daily(daily_csv)
+        if point_in_time:
+            seed = daily_bars_before(ext_daily, df_day["datetime"].iloc[0].date())
+        else:
+            # as first published: the whole file, future included
+            seed = daily_bars_before(ext_daily, pd.Timestamp.max.date())
+        if len(seed) < cfg.trend_slow:
+            print(f"  warning: only {len(seed)} daily bars before the first test bar; "
+                  f"the trend filter needs {cfg.trend_slow} and will stay neutral until it has them")
+        strat.warmup_daily(seed)
+        df_test = df_day  # test on all intraday bars
     else:
         seed_daily = daily.iloc[:warmup_daily]
         strat.warmup_daily([
@@ -354,11 +415,18 @@ def main():
                    help="optional path to save equity-curve csv")
     p.add_argument("--save-trades", type=str, default=None,
                    help="optional path to save trades csv")
+    p.add_argument("--as-published", action="store_true",
+                   help="reproduce the run as first published: session filter on the UTC "
+                        "stamps and the trend filter warmed up with the whole daily file")
     args = p.parse_args()
 
     cfg = StrategyConfig(vol_target_annual=args.vol_target)
     result = run_backtest(args.csv, starting_equity=args.equity, config=cfg,
-                          warmup_daily=args.warmup_daily, daily_csv=args.daily_csv)
+                          warmup_daily=args.warmup_daily, daily_csv=args.daily_csv,
+                          utc_offset_hours=0 if args.as_published else EXCHANGE_UTC_OFFSET_HOURS,
+                          point_in_time=not args.as_published)
+    if args.as_published:
+        print("  AS FIRST PUBLISHED (both known errors left in)")
     print_report(result)
 
     if args.save_equity:

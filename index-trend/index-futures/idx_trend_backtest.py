@@ -8,10 +8,17 @@ bot runs in `trend_hold` mode. It is the only index approach that cleared costs,
 precisely because holding overnight pays the spread only on trend flips instead
 of on a forced daily round-trip.
 
-Lookahead-free: the position for day t is decided from the EMA(50) and close
-through day t-1 only. Return earned on day t is the day-t close-to-close move of
-the real day-session index future (overnight carry included). Costs are charged
-only on the days the position actually changes.
+Timing: the position for day t is decided from the EMA(50) and the close through
+day t-1 only, and the trade is made at the OPEN of day t, which is what the live
+wrapper does (one decision at the session open). So a day on which the position
+is entered earns open-to-close, a day on which it is closed earns the previous
+close to the open, and a day on which it is simply held earns close-to-close.
+Costs are charged only on the days the position actually changes.
+
+Until December 2026 this backtest credited the whole close-to-close move of day
+t to a position that could only be opened at day t's open; in other words it
+filled at the previous close, the very price that produced the signal. That
+version is kept as fill="close" so the first published numbers can be reproduced.
 
 Sharpe is leverage-invariant (returns and per-flip costs both scale with size),
 so one Sharpe is reported; annualized return and drawdown are shown at 1x and 3x.
@@ -44,17 +51,33 @@ def _raw():
     return df[df["close"] > 0].reset_index(drop=True)
 
 
-def build(trend_n: int = TREND_N, slip: float = SLIP_PTS):
-    """Return (frame, daily strategy return series, flip mask) for given params."""
+def build(trend_n: int = TREND_N, slip: float = SLIP_PTS, fill: str = "open"):
+    """Return (frame, daily strategy return series, flip mask) for given params.
+
+    fill="open"   trade at the open of the day the position changes (default)
+    fill="close"  as first published: trade at the previous close
+    """
+    if fill not in ("open", "close"):
+        raise ValueError("fill must be 'open' or 'close'")
     df = _raw().copy()
     df["ema"] = df["close"].ewm(span=trend_n, adjust=False).mean()
     df["pos"] = (df["close"].shift(1) > df["ema"].shift(1)).astype(float)   # no lookahead
-    df["ret"] = df["close"].pct_change()
+    df["ret"] = df["close"].pct_change()                  # close(t-1) -> close(t)
+    if fill == "close":
+        df["gross"] = df["pos"] * df["ret"].fillna(0)
+    else:
+        prev = df["pos"].shift(1).fillna(0.0)
+        open_to_close = df["close"] / df["open"] - 1.0           # entered at today's open
+        close_to_open = df["open"] / df["close"].shift(1) - 1.0  # closed at today's open
+        df["gross"] = np.where((prev == 1) & (df["pos"] == 1), df["ret"],
+                       np.where((prev == 0) & (df["pos"] == 1), open_to_close,
+                        np.where((prev == 1) & (df["pos"] == 0), close_to_open, 0.0)))
+        df["gross"] = df["gross"].fillna(0)
     df = df.iloc[trend_n:].reset_index(drop=True)
     flips = np.abs(np.diff(np.concatenate([[0.0], df["pos"].values])))
-    price = df["close"].values
+    price = df["open"].values if fill == "open" else df["close"].values
     cost = flips * (FEE_SIDE / (price * MULT) + TAX_RATE + slip * MULT / (price * MULT))
-    r = pd.Series(df["pos"].values * df["ret"].fillna(0).values - cost, index=df["date"])
+    r = pd.Series(df["gross"].values - cost, index=df["date"])
     return df, r, flips
 
 
@@ -81,9 +104,14 @@ def headline():
           f"IS {sharpe(r.iloc[:k]):+.2f}   OOS {sharpe(r.iloc[k:]):+.2f}")
     print(f"  Annualized return:   1x {metrics(r,1)['ann']:+.1f}%    3x {metrics(r,3)['ann']:+.1f}%")
     print(f"  Max drawdown:        1x {metrics(r,1)['dd']:+.1f}%    3x {metrics(r,3)['dd']:+.1f}%")
-    bh = df.set_index("date")["ret"]; mb = metrics(bh)
-    print(f"\n  buy & hold benchmark:  Sharpe {mb['sharpe']:+.2f}   "
+    bh = df.set_index("date")["ret"].fillna(0); mb = metrics(bh)
+    print(f"\n  buy & hold benchmark:  Sharpe FULL {mb['sharpe']:+.2f}   "
+          f"IS {sharpe(bh.iloc[:k]):+.2f}   OOS {sharpe(bh.iloc[k:]):+.2f}   "
           f"ann {mb['ann']:+.1f}%   maxDD {mb['dd']:+.1f}%")
+    _, rc, _ = build(fill="close")
+    print(f"\n  as first published (filled at the previous close):  Sharpe FULL {sharpe(rc):+.2f}   "
+          f"IS {sharpe(rc.iloc[:k]):+.2f}   OOS {sharpe(rc.iloc[k:]):+.2f}   "
+          f"ann {metrics(rc)['ann']:+.1f}%   maxDD {metrics(rc)['dd']:+.1f}%")
     return df, r
 
 
@@ -98,7 +126,9 @@ def diagnostics():
             j = i
             while j < len(pos) and pos[j] == 1:
                 j += 1
-            legs.append((j - i, (1 + r.iloc[i:j]).prod() - 1)); i = j
+            # the leg ends at the open of day j, so day j's return (previous
+            # close to that open, less the exit cost) belongs to it
+            legs.append((j - i, (1 + r.iloc[i:j + 1]).prod() - 1)); i = j
         else:
             i += 1
     legs = pd.DataFrame(legs, columns=["days", "ret"])
@@ -131,6 +161,16 @@ def diagnostics():
         _, rr, _ = build(slip=s)
         print(f"  slip {s:>3} pt: Sharpe {sharpe(rr):+.2f}  ann {metrics(rr)['ann']:+.1f}%")
     print("  (near-flat across slippage = overnight hold escapes the cost wall)")
+
+    # --- contract rolls: the series is the unadjusted front month ---
+    raw = _raw()
+    roll = raw["contract_date"] != raw["contract_date"].shift(1)
+    roll.iloc[0] = False
+    day_ret = raw["close"].pct_change()
+    print("\n=== CONTRACT ROLLS (unadjusted front-month series) ===")
+    print(f"  roll days: {int(roll.sum())}   mean close-to-close on roll days {day_ret[roll].mean()*100:+.2f}%   "
+          f"other days {day_ret[~roll].mean()*100:+.2f}%   sum over roll days {day_ret[roll].sum()*100:+.1f}%")
+    print("  (a roll-day move is the gap between two contracts, not P&L; not adjusted for here)")
 
 
 def main():

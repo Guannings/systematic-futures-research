@@ -11,18 +11,29 @@ per-year, parameter, and cost diagnostics). Backtested on real day-session index
 futures, 1760 sessions, 2019-03-26 → 2026-06-18, with the exchange's index-futures
 fee, tax, and slippage baked in:
 
-- **Sharpe (leverage-invariant): 1.25**  (IS 1.03, **OOS 1.66**)
-- Total return: **+18.8%/yr (1×)**, **+56.5%/yr (3× leverage)**
-- Max drawdown: **−20.5% (1×)** / **−52.2% (3×)**
+- **Sharpe (leverage-invariant): 1.17**  (first 70% of the sample 0.94, last 30% 1.58)
+- Total return: **+17.6%/yr (1×)**, **+52.8%/yr (3× leverage)**
+- Max drawdown: **−27.9% (1×)** / **−64.5% (3×)**
 - Turnover: **117 trend flips over 7 years ≈ 17/yr** (not per day)
-- Benchmark: buy-and-hold Sharpe 1.13, max drawdown −31.5% — the strategy beats
-  it on both risk-adjusted return *and* drawdown
+- Benchmark: buy-and-hold Sharpe 1.13 (0.82, then 1.67), +23.7%/yr, max drawdown
+  −31.5%. The strategy is level with the index on risk-adjusted return; it gives
+  up about six points of annual return for a shallower drawdown.
 
-Out-of-sample Sharpe (1.66) exceeding in-sample (1.03) is the signature we look
-for: the rule was not curve-fit to the training window. Live execution is on the
-mini/micro index future for liquidity and sizing granularity; the mini contract
-tracks the same underlying index, so the full-size future's daily history is a
-valid trend proxy.
+> **Corrected December 2026.** These figures were first published as Sharpe 1.25
+> (IS 1.03, OOS 1.66), +18.8%/yr and a −20.5% max drawdown. That backtest gave
+> each day's whole close-to-close move to a position that could only be opened at
+> that day's open: it filled at the previous close, the price that produced the
+> signal. The live wrapper trades at the open and the backtest now does too (an
+> entry day earns open-to-close, an exit day earns the previous close to the
+> open). The difference is small per trade but falls on every one of the 117
+> flips. Every table below has been regenerated. The first version also read
+> "out-of-sample Sharpe above in-sample" as the sign of a rule that was not
+> curve-fit; buy-and-hold shows the same pattern, so it only says the market was
+> stronger in the last 30% of the sample.
+
+Live execution is on the mini/micro index future for liquidity and sizing
+granularity; the mini contract tracks the same underlying index, so the
+full-size future's daily history is a valid trend proxy.
 
 ---
 
@@ -36,9 +47,9 @@ they define the entire design:
 the down-legs.** You do not predict tops and bottoms; you stay long during the
 persistent up-moves and flat during the persistent down-moves. A 50-day EMA on
 daily closes is slow enough to ignore day-to-day noise and fast enough to be out
-before a bear market does real damage. In 2022 it took the position flat and lost
-−13.2% against buy-and-hold's −22.4% — that 9-point gap is most of the drawdown
-improvement over simply owning the index.
+before a bear market does real damage. In 2022 it lost 12.7% against
+buy-and-hold's 22.4% — that 10-point gap is the one year in which the filter
+clearly paid.
 
 **(b) The edge is daily, so the holding period must be daily.** The trend signal
 changes ~17 times a year. Expressed by trading in and out every session (flat by
@@ -67,8 +78,9 @@ if not trend_ok and flat:    stay flat
 
 The EMA(50) is computed on daily closes through *yesterday*. Using today's close
 in the comparison would be a lookahead bug — the exact bug that inflated a
-different variant's Sharpe from ~0.5 to ~3 before review caught it (Section 6). The
-one-day lag is deliberate and load-bearing.
+different variant's Sharpe from ~0.1 to ~3 before review caught it (Section 6). The
+one-day lag is deliberate and load-bearing. So is the fill: the trade happens at
+today's open, not at yesterday's close, and the backtest now prices it that way.
 
 Entries and exits happen only on the days `trend_ok` changes state, so the
 position is a long / flat / long / flat step function, not a daily churn — 117
@@ -85,11 +97,11 @@ a smooth accrual:
 - **59 long legs, mean length 22 days, median 6 days.** The mean-vs-median gap is
   the whole story: most legs are short whipsaws (the filter flips out within a
   week), while a handful of long runners carry the P&L.
-- **Leg win rate: 36%.** Nearly two-thirds of entries lose. The strategy is *not*
+- **Leg win rate: 34%.** Two-thirds of entries lose. The strategy is *not*
   accurate.
-- **Best leg +40.0%, worst leg −5.0%.** It wins by **asymmetry, not accuracy** —
-  losers are cut fast and small by the EMA flip, winners are allowed to run. An
-  8:1 best-to-worst ratio with a 36% hit rate is textbook trend-following.
+- **Best leg +38.9%, worst leg −5.9%.** It wins by **asymmetry, not accuracy** —
+  losers are cut fast and small by the EMA flip, winners are allowed to run. A
+  best-to-worst ratio above 6:1 with a 34% hit rate is textbook trend-following.
 
 The practical consequence: this equity curve has long flat/choppy stretches and
 occasional steep climbs. A user who expects a high win rate will abandon it during
@@ -100,23 +112,25 @@ a feature; the discipline to sit through it is the hard part.
 
 | Year | Strategy (1×) | Sharpe | Buy & hold | Read |
 |---|---|---|---|---|
-| 2019 | +13.7% | +1.86 | +14.9% | tracks the bull, slight drag |
-| 2020 | +21.5% | +1.38 | +22.4% | tracks the bull |
-| 2021 | +19.0% | +1.38 | +24.1% | gives up some upside |
-| 2022 | **−13.2%** | −1.55 | **−22.4%** | **the payoff: −9pts less than b&h** |
-| 2023 | +14.7% | +1.31 | +26.4% | leaves a lot of bull on the table |
-| 2024 | +10.7% | +0.74 | +29.0% | worst relative year — choppy bull, whipsawed |
-| 2025 | +22.9% | +1.48 | +25.9% | tracks the bull |
-| 2026* | +54.3% | +3.42 | +61.2% | tracks the bull (partial year) |
+| 2019 | +10.1% | +1.38 | +14.9% | tracks the bull, some drag |
+| 2020 | +19.2% | +1.25 | +22.4% | tracks the bull |
+| 2021 | +19.7% | +1.40 | +24.1% | gives up some upside |
+| 2022 | **−12.7%** | −1.57 | **−22.4%** | **the payoff: 10 points less than b&h** |
+| 2023 | +13.9% | +1.27 | +26.4% | leaves a lot of bull on the table |
+| 2024 | +2.5% | +0.24 | +29.0% | worst relative year — choppy bull, whipsawed |
+| 2025 | +24.6% | +1.59 | +25.9% | tracks the bull |
+| 2026* | +58.2% | +3.56 | +61.2% | tracks the bull (partial year) |
 
-The pattern is unambiguous and worth stating plainly: **in bull years the strategy
-under-performs buy-and-hold, sometimes badly (2023, 2024); it earns its keep in the
-one bear year (2022) by losing far less.** This is a drawdown-reduction and
-risk-adjustment play, not an outperformance-in-all-weather play. Its higher Sharpe
-(1.25 vs 1.13) and shallower drawdown (−20.5% vs −31.5%) come *entirely* from bear
-protection, paid for with give-up in strong bulls. If your objective is raw return
-in a continuing bull, leveraged buy-and-hold wins; if it is risk-adjusted return
-across the cycle, the filter wins.
+The pattern is unambiguous and worth stating plainly: **the strategy
+under-performs buy-and-hold in every bull year, sometimes badly (2023, 2024); it
+earns its keep in the one bear year (2022) by losing far less.** This is a
+drawdown-reduction play, not an outperformance play. Its shallower drawdown
+(−27.9% vs −31.5%) comes *entirely* from bear protection, paid for with give-up in
+strong bulls; on Sharpe the two are level (1.17 vs 1.13). Regressed on the index's
+own daily return the strategy has a beta of 0.52 and an alpha of +5.2% a year
+with a t-statistic of 1.3, which is not distinguishable from zero on seven years
+of data. If your objective is raw return in a continuing bull, buy-and-hold wins;
+the filter's case rests on one bear year.
 
 ## 5. Position sizing and leverage
 
@@ -149,8 +163,8 @@ round more coarsely (a 1M account rounds 1.97 → 1 lot, ~2.3× realized, well u
 the ceiling); larger accounts approach the theoretical ceiling. Raise
 `margin_fraction` to 0.80 to lift the ceiling to ~7×. Sharpe is leverage-invariant
 (both returns and per-flip costs scale with size), so leverage sets the *magnitude*
-of P&L and drawdown, not the risk-adjusted quality — 3× buys the same 1.25 Sharpe
-for a −52% drawdown instead of −20%.
+of P&L and drawdown, not the risk-adjusted quality — 3× buys the same 1.17 Sharpe
+for a −64% drawdown instead of −28%.
 
 The alternate `vol_target` mode sizes to a target annualized volatility (the
 conservative, gold-GDVT calibration); it ships for reference and is not deployed.
@@ -168,8 +182,8 @@ much the point of this study as the winner.
 | Gap + trend filter (V4) | 3.0 → 0.1 | **Lookahead bug.** The trend EMA used *today's* close. Lagged correctly it nets ~0.1 — break-even after costs. |
 | Single-stock gap | none | The single-name gap is efficiently priced; the fade is smaller than one tick of cost. |
 | Cross-sectional intraday reversal | gross +2.0, **net −2.4** | **The cost wall.** Strongest gross edge in the study, worst net — proof that forced intraday turnover × wide ticks beats any daily alpha. |
-| **Trend-hold, overnight** | **net 1.25, OOS 1.66** | **Selected.** A daily edge held with a daily holding period. |
-| XS 20d momentum L/S | net 1.22, OOS 1.57 | Genuine market-neutral alpha — kept as research, not deployed here. |
+| **Trend-hold, overnight** | **net 1.17** (buy-and-hold 1.13) | **Selected.** A daily signal held with a daily holding period; the only approach that clears costs, level with the index on Sharpe. |
+| XS 20d momentum L/S | net 0.83 (t = 1.8) | Positive but not established — kept as research, not deployed here. |
 
 The through-line: the intraday ideas were not wrong about *direction*, they were
 wrong about *tradability*. Gross Sharpe measures the signal; net Sharpe measures
@@ -184,16 +198,16 @@ slippage per side):
 
 | Slippage/side | Sharpe | Annualized |
 |---|---|---|
-| 0.0 pt | +1.26 | +18.9% |
-| 0.5 pt | +1.26 | +18.9% |
-| 1.0 pt | +1.25 | +18.8% |
-| 2.0 pt | +1.25 | +18.7% |
-| 4.0 pt | +1.23 | +18.5% |
+| 0.0 pt | +1.18 | +17.7% |
+| 0.5 pt | +1.17 | +17.6% |
+| 1.0 pt | +1.17 | +17.6% |
+| 2.0 pt | +1.16 | +17.5% |
+| 4.0 pt | +1.15 | +17.3% |
 
-Quadrupling slippage costs 0.03 of Sharpe. Contrast this with the sibling findings:
-the gold GDVT study lost ~10% of its risk-adjusted return to a *single* tick of
-slippage, and the cross-sectional intraday reversal went from **+2.0 gross to −2.4
-net**. Same venue, same tick ladder — the difference is entirely turnover. ~17
+Quadrupling slippage costs 0.02 of Sharpe. Contrast this with the sibling findings:
+the gold GDVT study loses about a third of its (small) pre-slippage Sharpe to a
+*single* tick of slippage, and the cross-sectional intraday reversal went from
+**+2.0 gross to −2.4 net**. Same venue, same tick ladder — the difference is entirely turnover. ~17
 flips a year makes the cost line a rounding error; ~250 round-trips a year makes it
 the whole game. This table is the single strongest piece of evidence for the design.
 
@@ -204,21 +218,23 @@ lonely spike, which is what you want from a rule that is not curve-fit:
 
 | EMA | Sharpe FULL | IS | OOS | Ann | maxDD |
 |---|---|---|---|---|---|
-| 20 | +1.37 | +1.35 | +1.47 | +19.2% | −21.5% |
-| 30 | +1.28 | +1.22 | +1.43 | +18.4% | −18.2% |
-| **50** | **+1.25** | **+1.03** | **+1.66** | **+18.8%** | **−20.5%** |
-| 75 | +1.18 | +0.87 | +1.70 | +18.5% | −25.8% |
-| 100 | +1.37 | +1.11 | +1.84 | +21.7% | −16.6% |
-| 150 | +1.24 | +1.16 | +1.45 | +21.1% | −25.1% |
-| 200 | +1.20 | +1.12 | +1.39 | +21.0% | −20.7% |
+| 20 | +1.25 | +1.25 | +1.33 | +17.7% | −20.4% |
+| 30 | +1.21 | +1.19 | +1.33 | +17.6% | −25.4% |
+| **50** | **+1.17** | **+0.94** | **+1.58** | **+17.6%** | **−27.9%** |
+| 75 | +1.13 | +0.90 | +1.54 | +17.8% | −30.6% |
+| 100 | +1.31 | +1.10 | +1.70 | +20.9% | −21.1% |
+| 150 | +1.25 | +1.05 | +1.63 | +21.4% | −20.5% |
+| 200 | +1.30 | +1.21 | +1.54 | +23.0% | −20.5% |
 
-Every length from 20 to 200 lands in a Sharpe band of 1.18–1.37. There is no cliff.
-Two honest observations: (1) **50 is not the in-sample optimum** — EMA100 posts a
+Every length from 20 to 200 lands in a Sharpe band of 1.13–1.31. There is no cliff.
+Three honest observations: (1) **50 is not the in-sample optimum** — EMA100 posts a
 higher full-sample and OOS Sharpe. 50 was fixed *a priori* as a conventional
-medium-term trend length, not tuned to the peak, which is precisely why the OOS
-result is trustworthy. (2) A practitioner could argue for 100 on this data; the fact
-that the choice barely matters is the point. Picking the sweep winner (100) would be
-a mild form of overfitting to this one sample.
+medium-term trend length, not tuned to the peak. (2) A practitioner could argue for
+100 on this data; the fact that the choice barely matters is the point. Picking the
+sweep winner (100) would be a mild form of overfitting to this one sample. (3) The
+band runs from buy-and-hold's own 1.13 up to 1.31, and 50 has the second-deepest
+drawdown in the table. On seven years of data none of these is far enough above
+1.13 to say the filter beats simply holding the index on risk-adjusted return.
 
 ## 9. Overnight gap risk
 
@@ -231,7 +247,7 @@ intraday stop between the close and the next open:
 - There is no overnight stop-loss by construction — the exit is the *next* day's
   EMA check, not an intraday level. This is deliberate (an overnight stop would
   reintroduce fills and costs) but it means tail risk is real and lumpy.
-- At 3× leverage, a cluster of adverse gaps is the realistic path to the −52%
+- At 3× leverage, a cluster of adverse gaps is the realistic path to the −64%
   drawdown. Size to the drawdown you can sit through, not the return you want.
 
 ## 10. Live execution mechanics
@@ -277,14 +293,21 @@ All tunables live in `idx_strategy.py:IndexGapConfig` and the `idx_live.py` head
 
 ## 12. Validation methodology
 
-- **Chronological IS/OOS split (70/30).** Examined on the first 70% of history,
-  confirmed on the untouched final 30%. No shuffling — time order preserved, so the
-  test set is genuinely "the future" relative to the train set.
-- **Selection on out-of-sample, never in-sample.** A variant is credible only if its
-  OOS result holds; the study rejects things that looked good only in-sample.
+- **Chronological split (70/30).** Results are shown for the first 70% of history
+  and the final 30%. No shuffling — time order preserved.
+- **The 30% slice is not a clean hold-out.** Approaches were compared and the
+  survivor chosen with it in view, so its numbers are not out-of-sample for the
+  survivor. For this strategy it is also uninformative: buy-and-hold scores 0.82 on
+  the first 70% and 1.67 on the last 30%, and the strategy's 0.94 and 1.58 follow
+  the market.
 - **Lookahead discipline.** Every signal uses data strictly prior to the decision
-  point. The one violation (the V4 gap filter) is documented, not hidden — it is why
-  that row reads "3.0 → 0.1".
+  point. Two violations were found: the V4 gap filter (why that row reads
+  "3.0 → 0.1"; the uncorrected line is still in `idx_gap_backtest.py` and
+  `fetch_futures.py`, marked as such), and this backtest's own fills, which until
+  December 2026 used the previous close (see the correction at the top).
+  `tests/test_no_lookahead.py` now checks that nothing before a given date changes
+  when later data is added, and that a day's position does not depend on that
+  day's close.
 - **Costs modeled explicitly.** Fee, tax, and slippage are in the equity curve;
   gross numbers are reported only alongside their net counterparts.
 - **Robustness over optimization.** Parameters were fixed to conventional values and
@@ -300,15 +323,20 @@ An honest accounting, not a disclaimer:
   sustained decline — it only avoids the loss.
 - **Overnight gap risk** (Section 9): −6.12% worst 1× day, −18.4% at 3×, no intraday
   stop.
-- **Leverage symmetry.** At 3× the same Sharpe comes with a −52% drawdown.
+- **Leverage symmetry.** At 3× the same Sharpe comes with a −64% drawdown.
 - **Filter lag.** EMA(50) gives back part of a move before flipping flat; faster
   filters cut the giveback but whipsaw more.
-- **Low win rate (36%)** demands discipline through whipsaw clusters — a behavioral
+- **Low win rate (34%)** demands discipline through whipsaw clusters — a behavioral
   risk as much as a market one.
 - **Single-bet concentration**: one instrument, one direction, one regime dependence.
 - **Sample and proxy caveats.** ~7 years is one macro cycle; live is on the
   mini/micro contract while the backtest uses the full-size future as proxy —
   correlated, not identical.
+- **Unadjusted contract series.** The data is the front-month contract with no roll
+  adjustment: the 90 roll days average −0.18% against +0.11% on other days (−16% in
+  total). That gap between two contracts is not P&L. It understates both the
+  strategy and buy-and-hold, it feeds false moves to the EMA, and roll costs are not
+  charged.
 
 ## 14. Operating
 
@@ -329,13 +357,15 @@ verify `margin_rate`, and watch the first launch for a clean
 
 ## 15. Possible improvements
 
-1. **Market-neutral keeper.** XS 20-day momentum long/short (net Sharpe 1.22,
-   OOS 1.57) is uncorrelated alpha — build it into its own basket bot. Research in
-   `../xsec/`. Pairing it with this trend leg would diversify the bull-beta.
+1. **A market-neutral leg.** XS 20-day momentum long/short (net Sharpe 0.83 with
+   all start days run together, t = 1.8, on a 22-name basket with no losers) needs a
+   proper test on a full universe before anything is built on it. Research in
+   `../xsec/`. If it holds up, pairing it with this trend leg would diversify the
+   bull-beta.
 2. **Trend-filter refinement.** The EMA crossover lags reversals; a slope or
    Donchian-style exit could get flat faster without adding a fitted parameter.
 3. **Volatility-scaled leverage.** `margin_fraction` is static; scaling it inversely
-   to recent realized vol would tame the −52% tail without giving up the bull.
+   to recent realized vol would tame the −64% tail without giving up the bull.
 4. **A short leg.** The system only avoids bears; a filtered short would monetize
    them, at the cost of the (harder) problem of shorting an index that drifts up.
 
@@ -344,5 +374,6 @@ verify `margin_rate`, and watch the first launch for a clean
 > **Honest framing:** this is leveraged bull-beta with trend protection, not alpha.
 > It earns if the index uptrend continues and the EMA(50) filter limits (not
 > eliminates) reversal damage. Backtested as a simulation — the downside of
-> aggressive sizing is a deep, real drawdown. The genuine market-neutral edge in
-> this repo is the XS momentum long/short, kept as research for a follow-up.
+> aggressive sizing is a deep, real drawdown. The only candidate for a
+> market-neutral edge in this repo is the XS momentum long/short, and it is not
+> established.
