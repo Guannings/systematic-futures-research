@@ -60,6 +60,9 @@ def test(df, label):
     print(f"GAP->intraday: slope={b[0]:+.3f}  corr={np.corrcoef(s['gap'], s['intra'])[0,1]:+.3f}  continue={same*100:.1f}%")
     print(f"  gap-continuation GROSS: mean/day={r.mean():+.4f}%  hit={(r>0).mean()*100:.1f}%  "
           f"Sharpe~{r.mean()/r.std()*np.sqrt(252):+.2f}")
+    # NOTE: ema20 includes today's close, so this "V4" line looks one day ahead
+    # and its Sharpe is inflated. It is kept as the record of that error; the
+    # lagged, costed version is in idx_futures_backtest.py (~0.1).
     slope_dir = np.sign(s["ema20"] - s["ema20_prev"])
     mask = slope_dir == np.sign(s["gap"])
     r4 = (np.sign(s["gap"]) * s["intra"])[mask]

@@ -11,8 +11,10 @@ Reports gross Sharpe; costs assessed after.
 """
 import numpy as np, pandas as pd
 
-cl = pd.read_csv("xsec/stocks_close.csv", index_col=0, parse_dates=True).dropna(axis=1, how="all")
-op = pd.read_csv("xsec/stocks_open.csv", index_col=0, parse_dates=True)[cl.columns]
+from pathlib import Path
+HERE = Path(__file__).resolve().parent   # run from anywhere
+cl = pd.read_csv(HERE / "stocks_close.csv", index_col=0, parse_dates=True).dropna(axis=1, how="all")
+op = pd.read_csv(HERE / "stocks_open.csv", index_col=0, parse_dates=True)[cl.columns]
 cl, op = cl.align(op, join="inner")
 cl = cl.dropna(how="any"); op = op.loc[cl.index]
 

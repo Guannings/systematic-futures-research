@@ -10,16 +10,18 @@ gap-continuation mode kept for reference).
   **net break-even after costs** (Sharpe ~0.1). Forced daily round-trips × the
   venue's fat ticks eat the edge. Kept for reference; NOT recommended.
 - **`trend_hold` mode (THE EARNER):** leveraged long the index while it's above
-  EMA50, **held overnight** (the venue permits overnight holds). Validated on real
-  day-session index futures 2019-2026, lookahead-free, net of costs:
-  **Sharpe 1.25, OOS 1.66, maxDD −20.5% (1×); +56.5%/yr at 3× leverage**
-  (reproduce with `idx_trend_backtest.py`). The trend
-  filter sidesteps bear markets (went flat in 2022). This is mostly leveraged
-  bull-beta with trend protection — honest, robust, and the right tool for
-  "maximize return" in a persistent index bull.
+  EMA50, **held overnight** (the venue permits overnight holds). Backtested on real
+  day-session index futures 2019-2026, net of costs, trades filled at the next open:
+  **Sharpe 1.17 (buy-and-hold 1.13), maxDD −27.9% (1×); +52.8%/yr and −64.5% maxDD
+  at 3× leverage** (reproduce with `idx_trend_backtest.py`; corrected in December
+  2026 from 1.25 / −20.5%, see STRATEGY.md). The trend filter cut the 2022 bear-market
+  loss to 12.7% from the index's 22.4%. This is mostly leveraged bull-beta with
+  trend protection: level with holding the index on Sharpe, with a smaller
+  drawdown and a lower return.
 
-The keeper *alpha* (market-neutral, not in this bot): cross-sectional 20d momentum
-long/short over the stock-future basket, net Sharpe ~1.2 — see `../xsec/`.
+A market-neutral candidate (not in this bot): cross-sectional 20d momentum
+long/short over the stock-future basket, net Sharpe 0.83 with all start days run
+together (0.29 to 1.19 one at a time) — positive, not established. See `../xsec/`.
 
 ## Recommended high-leverage config
 In `idx_live.py` set `HOLD_OVERNIGHT = True`, then run:

@@ -3,7 +3,7 @@ index Gap-Momentum strategy — backtest + variant bracket.
 ========================================================
 
 Clean-sheet design for the mini index futures contract, separate from the gold
-GDVT trend system. The edge (established in eda_twii.py): the cash index
+GDVT trend system. The edge (established in eda_cash_index.py): the cash index
 gaps at the 09:00 open to react to the overnight US semis move, then CONTINUES
 that direction into the 13:30 close 62% of the time (slope +0.46, corr +0.34).
 
@@ -133,6 +133,10 @@ def run(variant: Variant, sess: pd.DataFrame, hourly: pd.DataFrame,
             side = -side
 
         # optional daily-trend filter: only trade with EMA20 slope
+        # NOTE: ema20 on this row includes this session's own close, so this
+        # filter looks one day ahead. It is the uncorrected version that
+        # produced the Sharpe ~3 "V4" figure and is kept as the record of that
+        # error; idx_futures_backtest.py lags the slope by a day and gets ~0.1.
         if variant.trend_filter == "ema20":
             slope = r.ema20 - r.ema20_prev
             if np.sign(slope) != side:

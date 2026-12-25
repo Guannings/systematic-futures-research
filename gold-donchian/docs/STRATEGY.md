@@ -2,11 +2,20 @@
 
 A trend-following system for an exchange-listed gold futures contract,
 constrained to the venue's day session. This document describes the
-**design philosophy and the research process** behind it. It deliberately
-omits the specific parameter values, the per-variant result tables, and the
-production configuration — those were the output of a lot of testing, and
-publishing them turns a hard-won design into a copy-paste artifact. The
-*reasoning* is the transferable part; that's what's here.
+**design philosophy and the research process** behind it. It stays at the
+level of reasoning: the parameter values are in `gdvt_strategy.py`, the
+corrected results are in the [README](../README.md#backtest), and the
+production configuration is not published. The *reasoning* is the
+transferable part; that's what's here.
+
+> **Correction, December 2026.** The backtest behind "How the design was
+> chosen" and "Cost modeling" had two errors: the daily trend filter was
+> warmed up with prices from after the test period began, and the day session
+> was cut at the wrong hours. With both fixed the chosen design shows no edge
+> (Sharpe 0.27, t = 0.4), and the in-sample/out-of-sample agreement it was
+> chosen on turns out to have been produced by the first error. Those two
+> sections have been rewritten. The design reasoning is unchanged; what it
+> lacks is evidence that it works.
 
 ---
 
@@ -55,47 +64,57 @@ directional trades rather than a lot of activity:
    in-session bar may never "close" within the session on an illiquid
    product.
 
-The exact lookback lengths, multipliers, volatility target, and caps are
-not published here by design.
+The lookback lengths, multipliers, volatility target, and caps are in
+`gdvt_strategy.py`. In every backtest here the lot cap binds at one lot, so
+the volatility-targeted sizing never comes into play.
 
 ## How the design was chosen
 
-The final design was not the first one tried. Several variants were tested
-against each other on a multi-year sample, using a strict **chronological
-train/test split**: parameters were chosen on the older portion and judged
-only on the held-out recent portion.
+The final design was not the first one tried. Several variants were compared
+on a multi-year sample cut chronologically into an older 70% and a recent
+30%.
 
-The recurring pattern was the standard cautionary tale of backtesting: the
-variants that looked **best in-sample were frequently the ones that
-collapsed out-of-sample**. A design with an extra confirmation filter posted
-a strong in-sample number and then fell apart on the held-out data — the
-classic signature of fitting to a directional regime that happened to live
-in the training window.
+At the time, the comparison read as the standard cautionary tale: variants
+that looked best on the older data fell apart on the recent data, and the one
+kept — a slower, simpler trend gate — was the one whose two results agreed
+(0.99 and 0.95). That agreement was taken as evidence that the edge was
+structural rather than fit to noise.
 
-The variant that survived was the least exciting: a slower, simpler trend
-gate that ignored most intra-month chop. What recommended it was not a
-flashy headline number but the fact that its **out-of-sample result closely
-matched its in-sample result**. That match is the only honest evidence that
-an edge is structural rather than fit to noise.
+That reading was wrong, for two reasons that are worth more than the original
+lesson.
 
-> **The transferable lesson.** The gap between in-sample and out-of-sample
-> performance is more informative than either number on its own. A smaller
-> in-sample result that holds up out-of-sample beats a larger one that
-> doesn't.
+1. **The agreement was manufactured by a look-ahead.** The trend filter was
+   warmed up with the whole daily price file, which ran to the end of the
+   sample, before the first test bar. Its state at every point therefore
+   depended on prices that had not happened yet. Given only past data, the
+   kept variant scores −0.82 on the older 70% and 1.64 on the recent 30% — no
+   agreement at all — and it makes exactly the same trades as the faster
+   filter it was preferred to.
+2. **The hold-out was not held out.** Every variant was judged on the same
+   recent 30%, and the winner was picked by that judgement. A slice that has
+   been used to choose is no longer evidence for the thing chosen.
+
+> **The transferable lesson, revised.** A close match between in-sample and
+> out-of-sample results is evidence only if nothing in the pipeline has seen
+> the out-of-sample data: not the person choosing, and not an indicator's
+> warm-up. The check that would have caught this is mechanical. Cut the data
+> off at an earlier date, re-run, and require every trade before the cut to
+> be unchanged. It is now `tests/test_no_lookahead.py`.
 
 Opening-range-breakout and shorter-horizon momentum variants were also
-tested and discarded; the specific comparison results are omitted here for
-the same reason as the parameters.
+tested and discarded. `compare_variants.py` prints the corrected comparison
+for the variants it covers; none of them shows a positive result on both
+parts of the sample.
 
 ## Cost modeling
 
-After the design was selected, the backtest was re-run with explicit
-execution costs: exchange fees, transaction tax, and a conservative
-allowance for slippage. The headline finding is the one worth keeping:
-**adding even a single tick of slippage cost roughly a tenth of the
-risk-adjusted return.** Gross performance flatters; only the net number
-pays. Any backtest quoted without realistic costs should be treated as an
-upper bound, not an estimate.
+The backtest carries explicit execution costs: exchange fees, transaction
+tax, and an allowance for slippage. In the corrected backtest those costs
+take 63% of the gross profit, and **each tick of slippage per side takes
+about 0.13 off a Sharpe that is only 0.40 before any slippage** (0.40, 0.27
+and 0.14 with zero, one and two ticks). Gross performance flatters; only the
+net number pays. Any backtest quoted without realistic costs should be
+treated as an upper bound, not an estimate.
 
 ## The proxy-data caveat
 

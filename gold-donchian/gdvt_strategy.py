@@ -51,9 +51,13 @@ class Signal:
 
 @dataclass
 class StrategyConfig:
-    # Trend filter — slow daily EMAs (variant C). EMA(50/200) was Sharpe 0.63
-    # full / 0.34 OOS; EMA(100/400) is 0.99 full / 0.95 OOS. The slower filter
-    # captures gold's multi-month regimes and avoids whipsaws on monthly chop.
+    # Trend filter — slow daily EMAs (variant C). When this was chosen the
+    # comparison read EMA(50/200) 0.63 full / 0.34 OOS against EMA(100/400)
+    # 0.99 full / 0.95 OOS. Those figures came from a backtest whose trend
+    # filter was warmed up with future prices (corrected December 2026, see
+    # the README). With the filter point-in-time the two settings produce the
+    # same trades on the committed sample, so that sample does not support
+    # preferring one over the other.
     trend_fast: int = 100
     trend_slow: int = 400
     # Neutral dead-band: when the two EMAs are within this fraction of each
